@@ -1,0 +1,510 @@
+Step 3 :
+
+resource "google_storage_bucket_iam_binding" "public" {
+  bucket = "cc-terraform-bucket1"
+  role   = "roles/storage.objectViewer"
+  members = [
+    "allUsers"
+  ]
+}
+resource "google_storage_bucket" "static_site" {
+  name          = "cc-terraform-bucket1"
+  location      = "europe-west3"
+  storage_class = "STANDARD"
+
+  website {
+    main_page_suffix = "inmain.tfdex.html"
+    not_found_page   = "index.html"
+  }
+
+  uniform_bucket_level_access = true
+
+  cors {
+    origin          = ["*"]
+    method          = ["GET"]
+    response_header = ["Content-Type"]
+    max_age_seconds = 3600
+  }
+}
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+Step 4:
+resource "google_cloud_run_v2_service" "api_service" {
+  name     = "api-service"
+  location = "europe-west3"
+  ingress  = "INGRESS_TRAFFIC_ALL"
+
+  template {
+    containers {
+      image = "hashicorp/http-echo"
+
+      args = [
+        "-text", "{\"message\": \"This is my custom JSON response!\"}",
+        "-listen", ":8080"
+      ]
+
+      ports {
+        container_port = 8080
+      }
+    }
+  }
+}
+
+output "service_url" {
+  value = google_cloud_run_v2_service.api_service.uri
+}
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+Step 5:
+# Cloud Run service for the API container
+resource "google_cloud_run_v2_service" "api_service_v2" {
+  name     = "api-service-v2"  # Changed the name to ensure it's unique
+  location = "europe-west3"
+  ingress  = "INGRESS_TRAFFIC_ALL"
+
+  template {
+    containers {
+      image = "hashicorp/http-echo"  # Public Docker image that echoes a custom response
+
+      args = [
+        "-text", "{\"message\": \"Hello Cloud!\"}",
+        "-listen", ":8080"
+      ]
+
+      ports {
+        container_port = 8080
+      }
+    }
+  }
+}
+
+# Output the URL of the deployed service
+output "service_url" {
+  value = google_cloud_run_v2_service.api_service_v2.uri  # Updated output for new service name
+}
+
+# Generate the HTML file with the dynamic API URL
+resource "local_file" "website_index" {
+  content = templatefile("${path.module}/index.html.tftpl", {
+    api_url = google_cloud_run_v2_service.api_service_v2.uri  # Updated to use new service URL
+  })
+  filename = "${path.module}/index.html"
+}
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+combined all:
+# Create the bucket to store the static site files
+resource "google_storage_bucket" "static_site" {
+  name          = "cc-terraform-bucket1"
+  location      = "europe-west3"
+  storage_class = "STANDARD"
+
+  website {
+    main_page_suffix = "index.html"
+    not_found_page   = "404.html"
+  }
+
+  uniform_bucket_level_access = true
+
+  cors {
+    origin          = ["*"]
+    method          = ["GET"]
+    response_header = ["Content-Type"]
+    max_age_seconds = 3600
+  }
+
+  lifecycle {
+    prevent_destroy = true
+    ignore_changes  = [name]
+  }
+}
+
+# Grant public access to the bucket
+resource "google_storage_bucket_iam_binding" "public" {
+  bucket = google_storage_bucket.static_site.name
+  role   = "roles/storage.objectViewer"
+  members = [
+    "allUsers"
+  ]
+}
+
+# Upload the generated index.html file to the bucket
+resource "local_file" "website_index" {
+  content = templatefile("${path.module}/index.html.tftpl", {
+    service_url= google_cloud_run_v2_service.api_service.uri
+    api_url    = google_cloud_run_v2_service.api_service.uri
+    api_url_v2 = google_cloud_run_v2_service.api_service_v2.uri
+    function_url = google_cloudfunctions_function.cors_api.https_trigger_url
+  })
+  filename = "${path.module}/index.html"
+}
+
+resource "google_storage_bucket_object" "index_html" {
+  name   = "index.html"
+  bucket = google_storage_bucket.static_site.name
+  source = local_file.website_index.filename
+}
+
+# Cloud Function for custom JSON response with CORS enabled
+resource "google_cloudfunctions_function" "cors_api" {
+  name        = "cors-enabled-json-api"
+  runtime     = "nodejs16"
+  entry_point = "handler"
+  available_memory_mb   = 128
+  source_archive_bucket = google_storage_bucket.static_site.name
+  source_archive_object = google_storage_bucket_object.function_source.name
+  trigger_http          = true
+  region       = "europe-west3"
+
+
+  environment_variables = {
+    NODE_ENV = "production"
+  }
+
+  https_trigger_security_level = "SECURE_ALWAYS"
+}
+resource "google_storage_bucket_object" "function_source" {
+  name   = "function-source.zip"
+  bucket = google_storage_bucket.static_site.name
+  source = "function-source.zip"  # Path to your zip file containing the Cloud Function code
+}
+
+
+# IAM binding to allow public access to Cloud Function
+resource "google_cloudfunctions_function_iam_member" "allow_all_users" {
+  project        = google_cloudfunctions_function.cors_api.project
+  region         = google_cloudfunctions_function.cors_api.region
+  cloud_function = google_cloudfunctions_function.cors_api.name
+  role           = "roles/cloudfunctions.invoker"
+  member         = "allUsers"
+}
+
+
+# Cloud Run service for custom JSON response
+resource "google_cloud_run_v2_service" "api_service" {
+  name     = "api-service"
+  location = "europe-west3"
+  ingress  = "INGRESS_TRAFFIC_ALL"
+
+  template {
+    containers {
+      image = "hashicorp/http-echo"
+      args = [
+        "-text", "{\"message\": \"This is my custom JSON response!\"}",
+        "-listen", ":8080"
+
+      ]
+      ports {
+        container_port = 8080
+      }
+    }
+  }
+}
+
+# Cloud Run service for another custom message
+resource "google_cloud_run_v2_service" "api_service_v2" {
+  name     = "api-service-v2"
+  location = "europe-west3"
+  ingress  = "INGRESS_TRAFFIC_ALL"
+
+  template {
+    containers {
+      image = "hashicorp/http-echo"
+      args = [
+        "-text", "{\"message\": \"Hello Cloud!\"}",
+        "-listen", ":8080"
+      ]
+      ports {
+        container_port = 8080
+      }
+    }
+  }
+}
+
+# IAM binding to allow public access to Cloud Run services
+resource "google_cloud_run_v2_service_iam_binding" "allow_all_users" {
+  name     = google_cloud_run_v2_service.api_service.name
+  location = google_cloud_run_v2_service.api_service.location
+  role     = "roles/run.invoker"
+  members  = [
+    "allUsers"
+  ]
+}
+
+resource "google_cloud_run_v2_service_iam_binding" "allow_all_users_v2" {
+  name     = google_cloud_run_v2_service.api_service_v2.name
+  location = google_cloud_run_v2_service.api_service_v2.location
+  role     = "roles/run.invoker"
+  members  = [
+    "allUsers"
+  ]
+}
+
+# Output the Cloud Run service URLs
+output "service_url" {
+  value = google_cloud_run_v2_service.api_service.uri
+}
+
+output "service_url_v2" {
+  value = google_cloud_run_v2_service.api_service_v2.uri
+}
+
+output "function_url" {
+  value = google_cloudfunctions_function.cors_api.https_trigger_url
+}
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+Only 2 file is req:
+main.tf
+
+# Create the bucket to store the static site files
+resource "google_storage_bucket" "static_site" {
+  name          = "cc-terraform-bucket1"
+  location      = "europe-west3"
+  storage_class = "STANDARD"
+
+  website {
+    main_page_suffix = "index.html"
+    not_found_page   = "404.html"
+  }
+
+  uniform_bucket_level_access = true
+
+  lifecycle {
+    prevent_destroy = true
+    ignore_changes  = [name]
+  }
+}
+
+# Grant public access to the bucket
+resource "google_storage_bucket_iam_binding" "public" {
+  bucket = google_storage_bucket.static_site.name
+  role   = "roles/storage.objectViewer"
+  members = [
+    "allUsers"
+  ]
+}
+
+# Upload the generated index.html file to the bucket
+resource "local_file" "website_index" {
+  content = templatefile("${path.module}/index.html.tftpl", {
+    api_url_v2 = google_cloud_run_v2_service.api_service_v2.uri
+  })
+  filename = "${path.module}/index.html"
+}
+
+resource "google_storage_bucket_object" "index_html" {
+  name         = "index.html"
+  bucket       = google_storage_bucket.static_site.name
+  source       = local_file.website_index.filename
+  content_type = "text/html"
+}
+
+# Cloud Run service for custom JSON response
+resource "google_cloud_run_v2_service" "api_service" {
+  name     = "api-service"
+  location = "europe-west3"
+  ingress  = "INGRESS_TRAFFIC_ALL"
+
+  template {
+    containers {
+      image = "hashicorp/http-echo"
+      args = [
+        "-text", "{\"message\": \"This is my custom JSON response!\"}",
+        "-listen", ":8080"
+      ]
+      ports {
+        container_port = 8080
+      }
+    }
+  }
+}
+
+# Cloud Run service for another custom message
+resource "google_cloud_run_v2_service" "api_service_v2" {
+  name     = "api-service-v2"
+  location = "europe-west3"
+  ingress  = "INGRESS_TRAFFIC_ALL"
+
+  template {
+    containers {
+      image = "hashicorp/http-echo"
+      args = [
+        "-text", "{\"message\": \"Hello Cloud!\"}",
+        "-listen", ":8080"
+      ]
+      ports {
+        container_port = 8080
+      }
+    }
+  }
+}
+
+# IAM binding to allow public access to Cloud Run services
+resource "google_cloud_run_v2_service_iam_binding" "allow_all_users" {
+  name     = google_cloud_run_v2_service.api_service.name
+  location = google_cloud_run_v2_service.api_service.location
+  role     = "roles/run.invoker"
+  members  = [
+    "allUsers"
+  ]
+}
+
+resource "google_cloud_run_v2_service_iam_binding" "allow_all_users_v2" {
+  name     = google_cloud_run_v2_service.api_service_v2.name
+  location = google_cloud_run_v2_service.api_service_v2.location
+  role     = "roles/run.invoker"
+  members  = [
+    "allUsers"
+  ]
+}
+
+# Output the Cloud Run service URLs
+output "service_url" {
+  value = google_cloud_run_v2_service.api_service.uri
+}
+
+output "service_url_v2" {
+  value = google_cloud_run_v2_service.api_service_v2.uri
+}
+
+output "bucket_url" {
+  value = google_storage_bucket.static_site.url
+}
+
+
+Index.html.tftpl
+
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>API Fetch Example</title>
+</head>
+<body>
+    <h1>Call the API (Version 2)</h1>
+    <button id="fetchButton">Fetch JSON from API Service V2</button>
+    <div id="result"></div>
+
+    <script>
+        // Dynamically inserted Cloud Run service URL (V2)
+        const apiUrl = "${api_url_v2}";
+
+        document.getElementById('fetchButton').addEventListener('click', function() {
+            fetch(apiUrl, {
+                method: 'GET',
+                headers: {
+                    'Content-Type': 'application/json',
+                }
+            })
+            .then(response => response.json())
+            .then(data => {
+                document.getElementById('result').innerHTML = JSON.stringify(data, null, 2);
+            })
+            .catch(error => {
+                document.getElementById('result').innerHTML = 'Error: ' + error;
+            });
+        });
+    </script>
+</body>
+</html>

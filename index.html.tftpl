@@ -1,0 +1,34 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>API Fetch Example</title>
+</head>
+<body>
+    <h1>Call the API (Version 2)</h1>
+    <button id="fetchButton">Fetch JSON from API Service V2</button>
+    <div id="result"></div>
+
+    <script>
+        // Dynamically inserted Cloud Run service URL (V2)
+        const apiUrl = "${api_url_v2}";
+
+        document.getElementById('fetchButton').addEventListener('click', function() {
+            fetch(apiUrl, {
+                method: 'GET',
+                headers: {
+                    'Content-Type': 'application/json',
+                }
+            })
+            .then(response => response.json())
+            .then(data => {
+                document.getElementById('result').innerHTML = JSON.stringify(data, null, 2);
+            })
+            .catch(error => {
+                document.getElementById('result').innerHTML = 'Error: ' + error;
+            });
+        });
+    </script>
+</body>
+</html>

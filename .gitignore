@@ -1,0 +1,16 @@
+# Credentials and Terraform state
+cc-terraform-*.json
+*.tfstate
+*.tfstate.backup
+.terraform/
+.terraform.lock.hcl
+
+# SDKs and archives
+google-cloud-sdk/
+function-source.zip
+
+# Editor and OS files
+.DS_Store
+.idea/
+.vscode/
+node_modules/
